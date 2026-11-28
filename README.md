@@ -1,6 +1,6 @@
 # StarGrow-Topup
 
-Telegram top-up bot for StarGrow SMM. Balance reads, top-up creation, and admin decisions are sent to the protected StarGrow server API. The bot does not connect directly to Supabase.
+Telegram top-up bot for StarGrow SMM. Top-up creation and admin decisions are sent to the protected StarGrow server API. The bot does not connect directly to Supabase or expose profile balances; users can check their balance on the website.
 
 ## Required environment variables
 
