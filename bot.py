@@ -73,13 +73,6 @@ def stargrow_api(action, **payload):
         raise RuntimeError("StarGrow service did not confirm the request")
     return data
 
-def get_user_balance_text(username):
-    try:
-        balance = stargrow_api("get-bot-balance", username=username)["balance"]
-        return f"{balance:,.0f} Ks"
-    except Exception:
-        return "ယာယီမရနိုင်ပါ"
-
 def valid_username(value):
     username = str(value or "").strip().lstrip("@")
     return username if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,31}", username) else None
@@ -87,7 +80,7 @@ def valid_username(value):
 def welcome_text(username):
     return (
         f"👋 မင်္ဂလာပါ @{username}\n\n"
-        f"💰 လက်ကျန်ငွေ: {get_user_balance_text(username)}\n\n"
+        "💰 လက်ကျန်ငွေကို Website မှာ စစ်ဆေးနိုင်ပါတယ်။\n\n"
         "အောက်ပါခလုတ်ကိုနှိပ်၍ ငွေဖြည့်သွင်းနိုင်ပါသည် 👇"
     )
 
@@ -252,10 +245,8 @@ def handle_admin_decision(call):
             result = stargrow_api("approve-bot-topup", topup_id=topup_id)
             username = result["username"]
             amount = int(float(result["amount"]))
-            balance_text = get_user_balance_text(username)
             suffix = (
                 f"\n\n✅ အတည်ပြုပြီးပါပြီ\n💰 ထည့်သွင်းငွေ: +{amount:,} Ks"
-                f"\n💳 Balance အသစ်: {balance_text}"
             )
             bot.edit_message_caption(
                 chat_id=call.message.chat.id,
@@ -269,7 +260,6 @@ def handle_admin_decision(call):
                 "🎉 ငွေဖြည့်သွင်းမှု အောင်မြင်ပါသည်!\n"
                 f"👤 အကောင့်: @{username}\n"
                 f"💵 ဖြည့်သွင်းငွေ: +{amount:,} MMK\n"
-                f"💳 လက်ရှိ Balance: {balance_text}\n"
                 "ကျေးဇူးတင်ရှိပါသည်။",
             )
         else:
