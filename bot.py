@@ -237,13 +237,13 @@ def send_slip_instructions(chat_id, amount, payment_method, sender_phone=None):
             "💛 KPay နံပါတ်: 09894828386\n"
             "👤 အမည်: Thar Htoo Aung\n"
             f"📱 သင့် Sender ဖုန်း: {sender_phone}\n\n"
-            "ငွေလွှဲပြီးပါက KPay ပြေစာ Screenshot ကို ဒီနေရာသို့ ပို့ပေးပါခင်ဗျာ。"
+            "ငွေလွှဲပြီးပါက KPay ပြေစာ Screenshot ကို ဒီနေရာသို့ ပို့ပေးပါခင်ဗျာ။"
         )
     else:
         payment_details = (
             "🌊 WavePay နံပါတ်: 09940391862\n"
             "👤 အမည်: Ohn Mar Lwin\n\n"
-            "ငွေလွှဲပြီးပါက Wave ပြေစာ Screenshot ကို ဒီနေရာသို့ ပို့ပေးပါခင်ဗျာ。"
+            "ငွေလွှဲပြီးပါက Wave ပြေစာ Screenshot ကို ဒီနေရာသို့ ပို့ပေးပါခင်ဗျာ။"
         )
     bot.send_message(
         chat_id,
