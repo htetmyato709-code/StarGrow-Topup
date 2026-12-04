@@ -47,20 +47,20 @@ def save_data(file_path, data):
     with open(file_path, "w", encoding="utf-8") as file:
         json.dump(data, file, ensure_ascii=False, indent=2)
 
-bot_users = set(load_data(USERS_FILE, []))
+bot_users = {str(user_id) for user_id in load_data(USERS_FILE, [])}
 user_mappings = load_data(MAPPINGS_FILE, {})
 user_states = {}
 
 def track_user(chat_id):
-    chat_id = int(chat_id)
+    chat_id = str(chat_id)
     if chat_id not in bot_users:
         bot_users.add(chat_id)
-        save_data(USERS_FILE, list(bot_users))
-    try:
-        stargrow_api("register-bot-user", chat_id=str(chat_id))
-    except Exception:
-        # Keep local tracking available if the website API is temporarily unreachable.
-        pass
+        save_data(USERS_FILE, sorted(bot_users))
+        try:
+            stargrow_api("register-bot-user", chat_id=chat_id)
+        except Exception:
+            # Keep local tracking available if the website API is temporarily unreachable.
+            pass
 
 def get_broadcast_users():
     users = {str(user_id) for user_id in bot_users}
@@ -74,6 +74,15 @@ def get_broadcast_users():
     except Exception:
         pass
     return sorted(users)
+
+def sync_local_users():
+    local_users = sorted(bot_users)
+    for offset in range(0, len(local_users), 500):
+        try:
+            stargrow_api("register-bot-users", chat_ids=local_users[offset:offset + 500])
+        except Exception:
+            # Continue startup; the local audience remains available as a fallback.
+            return
 
 def stargrow_api(action, **payload):
     response = requests.post(
@@ -408,4 +417,5 @@ if __name__ == "__main__":
         bot.remove_webhook()
     except Exception:
         print("Webhook cleanup failed")
+    sync_local_users()
     bot.infinity_polling(skip_pending=True)
