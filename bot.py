@@ -52,9 +52,28 @@ user_mappings = load_data(MAPPINGS_FILE, {})
 user_states = {}
 
 def track_user(chat_id):
+    chat_id = int(chat_id)
     if chat_id not in bot_users:
         bot_users.add(chat_id)
         save_data(USERS_FILE, list(bot_users))
+    try:
+        stargrow_api("register-bot-user", chat_id=str(chat_id))
+    except Exception:
+        # Keep local tracking available if the website API is temporarily unreachable.
+        pass
+
+def get_broadcast_users():
+    users = {str(user_id) for user_id in bot_users}
+    try:
+        remote_users = stargrow_api("list-bot-users")
+        users.update(
+            str(user_id)
+            for user_id in remote_users.get("chat_ids", [])
+            if str(user_id).lstrip("-").isdigit()
+        )
+    except Exception:
+        pass
+    return sorted(users)
 
 def stargrow_api(action, **payload):
     response = requests.post(
@@ -148,22 +167,32 @@ def handle_inline_deposit(call):
 def show_payment_methods(chat_id):
     username = user_mappings.get(str(chat_id), "user")
     markup = types.InlineKeyboardMarkup()
-    markup.add(types.InlineKeyboardButton("🌊 WavePay (ရွေးမည်)", callback_data="pay_wave"))
+    markup.row(
+        types.InlineKeyboardButton("🌊 WavePay", callback_data="pay_wave"),
+        types.InlineKeyboardButton("💛 KPay", callback_data="pay_kpay"),
+    )
     bot.send_message(
         chat_id,
         f"💳 ငွေပေးချေမှု နည်းလမ်း ရွေးချယ်ပါ\n\n👤 လက်ရှိ User: @{username}\n\nအောက်ပါ Payment ခလုတ်ကို နှိပ်ပါခင်ဗျာ။",
         reply_markup=markup,
     )
 
-@bot.callback_query_handler(func=lambda call: call.data == "pay_wave")
-def ask_amount(call):
+def begin_amount_step(call, payment_method):
     bot.answer_callback_query(call.id)
-    user_states[call.message.chat.id] = {"step": "WAITING_AMOUNT"}
+    user_states[call.message.chat.id] = {"step": "WAITING_AMOUNT", "payment_method": payment_method}
     bot.send_message(
         call.message.chat.id,
         "💰 ငွေဖြည့်မည့် ပမာဏကို ဂဏန်းသီးသန့် ရိုက်ထည့်ပေးပါ။\n\n"
         "⚠️ အနည်းဆုံး 1,000 ကျပ်\n(ဥပမာ - 1000, 2500, 5000)",
     )
+
+@bot.callback_query_handler(func=lambda call: call.data == "pay_wave")
+def ask_wave_amount(call):
+    begin_amount_step(call, "wave")
+
+@bot.callback_query_handler(func=lambda call: call.data == "pay_kpay")
+def ask_kpay_amount(call):
+    begin_amount_step(call, "kpay")
 
 @bot.message_handler(func=lambda message: user_states.get(message.chat.id, {}).get("step") == "WAITING_AMOUNT")
 def process_amount_input(message):
@@ -175,22 +204,61 @@ def process_amount_input(message):
     if amount < 1000 or amount > 100000000:
         bot.send_message(message.chat.id, "ငွေဖြည့်ပမာဏသည် 1,000 မှ 100,000,000 ကျပ်အတွင်း ဖြစ်ရပါမည်။")
         return
-    user_states[message.chat.id] = {"step": "WAITING_SLIP", "amount": amount}
+    payment_method = user_states.get(message.chat.id, {}).get("payment_method", "wave")
+    if payment_method == "kpay":
+        user_states[message.chat.id] = {
+            "step": "WAITING_SENDER_PHONE",
+            "amount": amount,
+            "payment_method": "kpay",
+        }
+        bot.send_message(message.chat.id, "KPay Sender ဖုန်းနံပါတ်ကို ရိုက်ထည့်ပေးပါ။ (ဥပမာ - 09xxxxxxxxx)")
+        return
+    send_slip_instructions(message.chat.id, amount, payment_method)
+
+def send_slip_instructions(chat_id, amount, payment_method, sender_phone=None):
+    user_states[chat_id] = {
+        "step": "WAITING_SLIP",
+        "amount": amount,
+        "payment_method": payment_method,
+        "sender_phone": sender_phone,
+    }
     formatted_amount = f"{amount:,}"
-    payment_info = (
-        f"✅ ငွေလွှဲရန် အချက်အလက်များ\n\n"
-        f"💵 လွှဲရမည့် ပမာဏ: {formatted_amount} MMK\n\n"
-        f"🌊 WavePay နံပါတ်: 09940391862\n"
-        f"👤 အမည်: Ohn Mar Lwin\n\n"
-        "ငွေလွှဲပြီးပါက Wave ငွေလွှဲပြေစာ Screenshot ကို ဒီနေရာသို့ ပို့ပေးပါခင်ဗျာ။"
+    if payment_method == "kpay":
+        payment_details = (
+            "💛 KPay နံပါတ်: 09894828386\n"
+            "👤 အမည်: Thar Htoo Aung\n"
+            f"📱 သင့် Sender ဖုန်း: {sender_phone}\n\n"
+            "ငွေလွှဲပြီးပါက KPay ပြေစာ Screenshot ကို ဒီနေရာသို့ ပို့ပေးပါခင်ဗျာ。"
+        )
+    else:
+        payment_details = (
+            "🌊 WavePay နံပါတ်: 09940391862\n"
+            "👤 အမည်: Ohn Mar Lwin\n\n"
+            "ငွေလွှဲပြီးပါက Wave ပြေစာ Screenshot ကို ဒီနေရာသို့ ပို့ပေးပါခင်ဗျာ。"
+        )
+    bot.send_message(
+        chat_id,
+        f"✅ ငွေလွှဲရန် အချက်အလက်များ\n\n💵 လွှဲရမည့် ပမာဏ: {formatted_amount} MMK\n\n"
+        f"{payment_details}",
     )
-    bot.send_message(message.chat.id, payment_info)
+
+@bot.message_handler(func=lambda message: user_states.get(message.chat.id, {}).get("step") == "WAITING_SENDER_PHONE")
+def process_sender_phone(message):
+    phone = re.sub(r"[\s-]", "", str(message.text or ""))
+    if not re.fullmatch(r"(?:\+?95|0)9\d{7,9}", phone):
+        bot.send_message(message.chat.id, "KPay Sender ဖုန်းနံပါတ်ကို မှန်ကန်စွာ ရိုက်ထည့်ပါ။ (ဥပမာ - 09xxxxxxxxx)")
+        return
+    state = user_states.get(message.chat.id, {})
+    send_slip_instructions(message.chat.id, state.get("amount"), "kpay", phone)
 
 @bot.message_handler(content_types=["photo"], func=lambda message: user_states.get(message.chat.id, {}).get("step") == "WAITING_SLIP")
 def handle_slip_upload(message):
     chat_id = message.chat.id
     username = user_mappings.get(str(chat_id))
-    amount = user_states.get(chat_id, {}).get("amount")
+    state = user_states.get(chat_id, {})
+    amount = state.get("amount")
+    payment_method = state.get("payment_method", "wave")
+    sender_phone = state.get("sender_phone")
     photo_id = message.photo[-1].file_id if message.photo else ""
     if not username or not amount or not photo_id:
         bot.send_message(chat_id, "ငွေလွှဲပြေစာအချက်အလက် မပြည့်စုံပါ။ /start မှ ပြန်စတင်ပေးပါ။")
@@ -202,6 +270,8 @@ def handle_slip_upload(message):
             username=username,
             amount=amount,
             slip_id=photo_id,
+            payment_method=payment_method,
+            sender_phone=sender_phone,
         )
         topup_id = int(topup["topup_id"])
         markup = types.InlineKeyboardMarkup()
@@ -209,10 +279,15 @@ def handle_slip_upload(message):
             types.InlineKeyboardButton("✅ လက်ခံမည် (Approve)", callback_data=f"app_{topup_id}_{chat_id}"),
             types.InlineKeyboardButton("❌ ငြင်းပယ်မည် (Reject)", callback_data=f"rej_{topup_id}_{chat_id}"),
         )
+        payment_label = (
+            f"💛 Payment: KPay (09894828386, Thar Htoo Aung)\n📱 Sender Phone: {sender_phone}"
+            if payment_method == "kpay"
+            else "🌊 Payment: WavePay (09940391862)"
+        )
         admin_caption = (
             "📩 ငွေဖြည့်သွင်းလွှာ အသစ်ရောက်ရှိပါသည်!\n\n"
             f"👤 Username: @{username}\n"
-            "🌊 Payment: WavePay (09940391862)\n"
+            f"{payment_label}\n"
             f"💰 ပမာဏ: {amount:,} Ks\n"
             f"🆔 Telegram ID: {chat_id}\n"
             f"🧾 Top-up ID: {topup_id}"
@@ -303,7 +378,7 @@ def handle_cancel(message):
 def execute_broadcast(message):
     if message.chat.id != ADMIN_CHAT_ID:
         return
-    users = list(bot_users)
+    users = get_broadcast_users()
     success_count = 0
     fail_count = 0
     progress = bot.send_message(ADMIN_CHAT_ID, f"🚀 Post ပို့နေပါသည်... (စုစုပေါင်း: {len(users)} ဦး)")
@@ -313,9 +388,9 @@ def execute_broadcast(message):
     for user_id in users:
         try:
             if is_photo:
-                bot.send_photo(user_id, photo_id, caption=caption)
+                bot.send_photo(int(user_id), photo_id, caption=caption)
             else:
-                bot.send_message(user_id, caption)
+                bot.send_message(int(user_id), caption)
             success_count += 1
         except Exception:
             fail_count += 1
