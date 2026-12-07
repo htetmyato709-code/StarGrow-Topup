@@ -375,7 +375,7 @@ def screen_kpay_receipt(photo_id, expected_amount, expected_sender_name):
     if normalize_receipt_name(receipt.get("sender_name")) != normalize_receipt_name(expected_sender_name):
         reasons.append("sender_mismatch")
     try:
-        receipt_amount = float(receipt.get("amount_mmk"))
+        receipt_amount = abs(float(receipt.get("amount_mmk")))
     except (TypeError, ValueError):
         receipt_amount = -1
     if not receipt_amount.is_integer() or int(receipt_amount) != int(expected_amount):
