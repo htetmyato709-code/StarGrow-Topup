@@ -363,8 +363,8 @@ def screen_kpay_receipt(photo_id, expected_amount, expected_sender_name):
     reasons = []
     if receipt.get("qr_visible") is not True:
         reasons.append("missing_qr")
-    transfer_status = str(receipt.get("transfer_status", "")).strip().upper()
-    if any(marker in transfer_status for marker in ("FAIL", "DECLIN", "PENDING", "PROCESS", "CANCEL", "EXPIRE")):
+    transfer_status = " ".join(str(receipt.get("transfer_status", "")).strip().upper().split())
+    if transfer_status not in {"SUCCESS", "SUCCESSFUL", "COMPLETED", "TRANSFER SUCCESSFUL"}:
         reasons.append("not_successful")
     if "kpay" not in str(receipt.get("payment_brand", "")).lower() and "kbzpay" not in str(receipt.get("payment_brand", "")).lower():
         reasons.append("wrong_provider")
@@ -390,8 +390,8 @@ def screen_kpay_receipt(photo_id, expected_amount, expected_sender_name):
             reasons.append("time_outside")
     except (ValueError, OverflowError):
         reasons.append("invalid_time")
-    receipt_id = re.sub(r"[^A-Za-z0-9_-]", "", str(receipt.get("transaction_id", "")))
-    if not re.fullmatch(r"[A-Za-z0-9_-]{8,64}", receipt_id):
+    receipt_id = str(receipt.get("transaction_id", "")).strip()
+    if not re.fullmatch(r"(?=.*[A-Za-z0-9])[A-Za-z0-9_-]{8,64}", receipt_id):
         reasons.append("invalid_receipt_id")
     try:
         confidence = float(receipt.get("confidence", 0))
