@@ -351,7 +351,17 @@ def screen_kpay_receipt(photo_id, expected_amount, expected_sender_name):
         json=payload,
         timeout=45,
     )
-    response.raise_for_status()
+    if not response.ok:
+        try:
+            error_data = response.json().get("error", {})
+        except (ValueError, AttributeError):
+            error_data = {}
+        error_code = str(error_data.get("code") or error_data.get("type") or "")
+        error_message = str(error_data.get("message") or response.text or "Request failed")
+        error_message = error_message.replace(OPENAI_API_KEY, "[redacted]")[:240]
+        raise RuntimeError(
+            f"OpenAI API HTTP {response.status_code} {error_code}: {error_message}"
+        )
     text = extract_response_text(response.json())
     try:
         receipt = json.loads(text)
@@ -463,10 +473,22 @@ def handle_slip_upload(message):
                 reply_markup=get_support_markup(),
             )
             return
-        except Exception:
+        except Exception as error:
+            diagnostic = str(error).replace(OPENAI_API_KEY, "[redacted]")[:400]
+            print(f"KPay AI screening failed ({type(error).__name__}): {diagnostic}")
+            try:
+                bot.send_message(
+                    ADMIN_CHAT_ID,
+                    "⚠️ KPay AI စစ်ဆေးမှု မအောင်မြင်ပါ။ ငွေမထည့်ထားပါ။\n"
+                    f"👤 User: @{username} | Telegram ID: {chat_id}\n"
+                    f"🔎 Error: {type(error).__name__}: {diagnostic}",
+                )
+            except Exception as admin_error:
+                print(f"Could not notify admin about KPay AI error: {admin_error}")
             bot.send_message(
                 chat_id,
-                "⚠️ AI စစ်ဆေးမှု ယာယီမရနိုင်သေးလို့ ငွေဖြည့် request မတင်ရသေးပါ။ Support @StarGrowAdmin ကို ဆက်သွယ်ပါ။",
+                "⚠️ AI စစ်ဆေးမှု ယာယီမအောင်မြင်ပါ။ ဒီတစ်ကြိမ် ငွေမထည့်ထားပါ။ "
+                "ထပ်မံငွေမလွှဲဘဲ Support ကို ဆက်သွယ်ပါ။",
                 reply_markup=get_support_markup(),
             )
             return
