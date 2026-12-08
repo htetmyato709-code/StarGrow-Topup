@@ -318,9 +318,9 @@ def download_telegram_photo(photo_id):
         raise RuntimeError("Receipt image is empty or too large")
     # Telegram's file endpoint may return application/octet-stream even for valid photos.
     # Detect the actual image format from its signature instead of trusting Content-Type.
-    if image_bytes.startswith(b"\\xff\\xd8\\xff"):
+    if image_bytes.startswith(b"\xff\xd8\xff"):
         mime_type = "image/jpeg"
-    elif image_bytes.startswith(b"\\x89PNG\\r\\n\\x1a\\n"):
+    elif image_bytes.startswith(b"\x89PNG\r\n\x1a\n"):
         mime_type = "image/png"
     elif image_bytes[:4] == b"RIFF" and image_bytes[8:12] == b"WEBP":
         mime_type = "image/webp"
