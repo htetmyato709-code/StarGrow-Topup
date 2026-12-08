@@ -3,6 +3,7 @@ import json
 import os
 import re
 import threading
+import time
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
@@ -29,6 +30,7 @@ STARGROW_API_BASE = os.environ.get("STARGROW_API_BASE", "https://stargrowmm.com"
 STARGROW_BOT_API_SECRET = os.environ.get("STARGROW_BOT_API_SECRET", "").strip()
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
 GEMINI_VISION_MODEL = os.environ.get("GEMINI_VISION_MODEL", "gemini-3.5-flash-lite").strip()
+GEMINI_FALLBACK_MODEL = os.environ.get("GEMINI_FALLBACK_MODEL", "").strip()
 MYANMAR_TZ = ZoneInfo("Asia/Yangon")
 
 if not BOT_TOKEN or not ADMIN_CHAT_ID or not STARGROW_BOT_API_SECRET:
@@ -339,6 +341,63 @@ def extract_gemini_response_text(response_data):
             break
     return "\n".join(chunks).strip()
 
+def request_gemini_receipt(payload):
+    models = [GEMINI_VISION_MODEL]
+    if GEMINI_FALLBACK_MODEL and GEMINI_FALLBACK_MODEL not in models:
+        models.append(GEMINI_FALLBACK_MODEL)
+
+    last_error = None
+    transient_statuses = {500, 502, 503, 504}
+    for model_index, model in enumerate(models):
+        attempts = 2 if model_index == 0 else 1
+        for attempt in range(attempts):
+            try:
+                response = requests.post(
+                    f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+                    headers={"x-goog-api-key": GEMINI_API_KEY, "Content-Type": "application/json"},
+                    json=payload,
+                    timeout=45,
+                )
+            except requests.RequestException as error:
+                last_error = error
+                if attempt + 1 < attempts:
+                    time.sleep(1 + attempt)
+                    continue
+                break
+
+            if response.ok:
+                return response
+
+            try:
+                error_data = response.json().get("error", {})
+            except (ValueError, AttributeError):
+                error_data = {}
+            error_code = str(error_data.get("status") or error_data.get("code") or "")
+            error_message = str(error_data.get("message") or response.text or "Request failed")
+            error_message = error_message.replace(GEMINI_API_KEY, "[redacted]")[:240]
+            last_error = RuntimeError(
+                f"Gemini API HTTP {response.status_code} {error_code}: {error_message}"
+            )
+
+            if response.status_code not in transient_statuses:
+                raise last_error
+            if attempt + 1 < attempts:
+                retry_after = response.headers.get("Retry-After")
+                try:
+                    delay = min(max(float(retry_after), 1), 4) if retry_after else 1 + attempt
+                except (TypeError, ValueError):
+                    delay = 1 + attempt
+                time.sleep(delay)
+                continue
+            break
+
+    if last_error:
+        raise RuntimeError(
+            f"Gemini receipt screening unavailable after retries: {last_error}"
+        ) from last_error
+    raise RuntimeError("Gemini receipt screening unavailable")
+
+
 def screen_kpay_receipt(photo_id, expected_amount, expected_sender_name):
     if not GEMINI_API_KEY:
         raise RuntimeError("Gemini API key is not configured")
@@ -371,23 +430,7 @@ def screen_kpay_receipt(photo_id, expected_amount, expected_sender_name):
             "temperature": 0,
         },
     }
-    response = requests.post(
-        f"https://generativelanguage.googleapis.com/v1beta/models/{GEMINI_VISION_MODEL}:generateContent",
-        headers={"x-goog-api-key": GEMINI_API_KEY, "Content-Type": "application/json"},
-        json=payload,
-        timeout=45,
-    )
-    if not response.ok:
-        try:
-            error_data = response.json().get("error", {})
-        except (ValueError, AttributeError):
-            error_data = {}
-        error_code = str(error_data.get("status") or error_data.get("code") or "")
-        error_message = str(error_data.get("message") or response.text or "Request failed")
-        error_message = error_message.replace(GEMINI_API_KEY, "[redacted]")[:240]
-        raise RuntimeError(
-            f"Gemini API HTTP {response.status_code} {error_code}: {error_message}"
-        )
+    response = request_gemini_receipt(payload)
     text = extract_gemini_response_text(response.json())
     try:
         receipt = json.loads(text)
