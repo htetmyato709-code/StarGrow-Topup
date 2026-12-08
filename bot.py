@@ -194,9 +194,23 @@ def show_payment_methods(chat_id):
 
 def begin_amount_step(call, payment_method):
     bot.answer_callback_query(call.id)
-    user_states[call.message.chat.id] = {"step": "WAITING_AMOUNT", "payment_method": payment_method}
+    chat_id = call.message.chat.id
+    if payment_method == "kpay":
+        user_states[chat_id] = {
+            "step": "WAITING_SENDER_NAME",
+            "payment_method": "kpay",
+            "amount": None,
+        }
+        bot.send_message(
+            chat_id,
+            "💛 KPay ငွေလွှဲပြီးပါက ပြေစာပေါ်က Sender Name ကို အင်္ဂလိပ်လို ရိုက်ထည့်ပေးပါ။\n"
+            "💵 ပမာဏကို ကိုယ်တိုင်မထည့်ရပါ — ပြေစာထဲမှ AI ဖတ်စစ်ပါမည်။",
+        )
+        return
+
+    user_states[chat_id] = {"step": "WAITING_AMOUNT", "payment_method": payment_method}
     bot.send_message(
-        call.message.chat.id,
+        chat_id,
         "💰 ငွေဖြည့်မည့် ပမာဏကို ဂဏန်းသီးသန့် ရိုက်ထည့်ပေးပါ။\n\n"
         "⚠️ အနည်းဆုံး 1,000 ကျပ်\n(ဥပမာ - 1000, 2500, 5000)",
     )
@@ -237,13 +251,15 @@ def send_slip_instructions(chat_id, amount, payment_method, sender_name=None):
         "payment_method": payment_method,
         "sender_name": sender_name,
     }
-    formatted_amount = f"{amount:,}"
+    formatted_amount = f"{amount:,}" if amount is not None else None
     if payment_method == "kpay":
         payment_details = (
             "💛 KPay နံပါတ်: 09894828386\n"
             "👤 အမည်: Thar Htoo Aung\n"
             f"👤 သင့် KPay Sender Name: {sender_name}\n\n"
-            "ပြေစာပုံကို AI က QR၊ အမည်၊ ငွေပမာဏ၊ အချိန်နှင့် Receipt ID ကို ကြိုစစ်ပါမည်။ AI စစ်ဆေးရန် ပုံကို AI service သို့ ပေးပို့မည်ဖြစ်ပြီး၊ AI ဖြတ်သန်းလျှင်လည်း Admin အတည်ပြုပြီးမှ Balance ထည့်ပေးပါမည်။"
+            "ပြေစာပုံကို AI က QR၊ လွှဲငွေပမာဏ၊ လက်ခံသူ၊ အမည်၊ အချိန်နှင့် Receipt ID စစ်ဆေးပါမည်။ "
+            "သတ်မှတ်ချက်များပြည့်မီပါက ပြေစာထဲက ပမာဏအတိုင်း အလိုအလျောက်ငွေထည့်ပါမည်။ "
+            "AI စစ်ဆေးရန် ပြေစာပုံကို Gemini သို့ ပေးပို့မည်ဖြစ်သည်။"
         )
     else:
         payment_details = (
@@ -253,8 +269,10 @@ def send_slip_instructions(chat_id, amount, payment_method, sender_name=None):
         )
     bot.send_message(
         chat_id,
-        f"✅ ငွေလွှဲရန် အချက်အလက်များ\n\n💵 လွှဲရမည့် ပမာဏ: {formatted_amount} MMK\n\n"
-        f"{payment_details}",
+        f"✅ ငွေလွှဲရန် အချက်အလက်များ\n\n"
+        + (f"💵 လွှဲရမည့် ပမာဏ: {formatted_amount} MMK\n\n" if formatted_amount is not None else
+           "💵 ပမာဏ: ပြေစာထဲမှ AI ဖတ်စစ်ပါမည်\n\n")
+        + payment_details,
     )
 
 @bot.message_handler(func=lambda message: user_states.get(message.chat.id, {}).get("step") == "WAITING_SENDER_NAME")
@@ -298,9 +316,16 @@ def download_telegram_photo(photo_id):
     image_bytes = image_response.content
     if not image_bytes or len(image_bytes) > 10 * 1024 * 1024:
         raise RuntimeError("Receipt image is empty or too large")
-    mime_type = image_response.headers.get("Content-Type", "").split(";", 1)[0].lower()
-    if mime_type not in {"image/jpeg", "image/png", "image/webp"}:
-        raise RuntimeError("Unsupported receipt image type")
+    # Telegram's file endpoint may return application/octet-stream even for valid photos.
+    # Detect the actual image format from its signature instead of trusting Content-Type.
+    if image_bytes.startswith(b"\\xff\\xd8\\xff"):
+        mime_type = "image/jpeg"
+    elif image_bytes.startswith(b"\\x89PNG\\r\\n\\x1a\\n"):
+        mime_type = "image/png"
+    elif image_bytes[:4] == b"RIFF" and image_bytes[8:12] == b"WEBP":
+        mime_type = "image/webp"
+    else:
+        raise RuntimeError("Unsupported receipt image data")
     return image_bytes, mime_type
 
 def extract_gemini_response_text(response_data):
@@ -389,7 +414,12 @@ def screen_kpay_receipt(photo_id, expected_amount, expected_sender_name):
         receipt_amount = abs(float(receipt.get("amount_mmk")))
     except (TypeError, ValueError):
         receipt_amount = -1
-    if not receipt_amount.is_integer() or int(receipt_amount) != int(expected_amount):
+    if (
+        not receipt_amount.is_integer()
+        or receipt_amount < 1000
+        or receipt_amount > 100000000
+        or (expected_amount is not None and int(receipt_amount) != int(expected_amount))
+    ):
         reasons.append("wrong_amount")
     raw_time = str(receipt.get("transferred_at", "")).strip()
     try:
@@ -436,7 +466,7 @@ def handle_slip_upload(message):
     payment_method = state.get("payment_method", "wave")
     sender_name = state.get("sender_name")
     photo_id = message.photo[-1].file_id if message.photo else ""
-    if not username or not amount or not photo_id:
+    if not username or not photo_id or (payment_method != "kpay" and not amount):
         bot.send_message(chat_id, "ငွေလွှဲပြေစာအချက်အလက် မပြည့်စုံပါ။ /start မှ ပြန်စတင်ပေးပါ။")
         user_states.pop(chat_id, None)
         return
@@ -451,9 +481,8 @@ def handle_slip_upload(message):
                 "🚩 KPay AI စစ်ဆေးမှု မအောင်မြင်ပါ — ငွေမထည့်ထားပါ\n\n"
                 f"👤 Website User: @{username}\n"
                 f"🆔 Telegram ID: {chat_id}\n"
-                f"💵 တောင်းထားငွေ: {amount:,} Ks\n"
+                f"💵 ပြေစာပမာဏ: {details.get('amount') if details.get('amount') is not None else 'မဖတ်နိုင်'} Ks\n"
                 f"👤 ပြေစာ Sender: {details.get('sender_name') or 'မဖတ်နိုင်'}\n"
-                f"💰 ပြေစာပမာဏ: {details.get('amount') or 'မဖတ်နိုင်'}\n"
                 f"🧾 Receipt ID: {details.get('receipt_id') or 'မဖတ်နိုင်'}\n"
                 f"🕒 လွှဲချိန်: {details.get('transferred_at') or 'မဖတ်နိုင်'}\n"
                 f"⚠️ AI စစ်ချက်: {', '.join(details.get('reasons', [])) or error.reason}"
@@ -493,6 +522,9 @@ def handle_slip_upload(message):
                 reply_markup=get_support_markup(),
             )
             return
+
+    if payment_method == "kpay":
+        amount = verification["amount"]
 
     try:
         topup = stargrow_api(
