@@ -20,7 +20,11 @@ Set the exact same `STARGROW_BOT_API_SECRET` in the Vercel project serving `STAR
 
 ## Payment flow
 
-- KPay: user enters the sender name and uploads a receipt; Gemini extracts the amount and receipt fields. The bot checks the visible QR, provider, successful transfer status, recipient name and phone ending, sender name, integer amount (1,000–100,000,000 MMK), transfer time (within 15 minutes), unique receipt ID, and confidence threshold. If checks pass, it auto-credits the extracted amount and sends the receipt and result to the admin. A QR or AI decision is not bank confirmation.\n- WavePay: user enters the amount and uploads the receipt for the existing manual admin approval flow.\n- Receipt photos are identified by their file signatures, since Telegram may return a generic `Content-Type` for image downloads.\n\n## Required deployment order
+- KPay: the user enters a sender name and uploads a receipt. The bot checks the QR, provider, transfer status, recipient name and phone ending, and sender name only when that field is visible on the receipt. It also validates the amount (1,000–100,000,000 MMK), transfer time (within 15 minutes), unique receipt ID, and confidence threshold. If the checks pass, it credits the amount read from the receipt and sends the receipt and details to the admin.
+- WavePay: the user enters the amount and uploads the receipt for the existing manual admin approval flow.
+- Receipt photos are identified by their file signatures, since Telegram may return a generic `Content-Type` for image downloads.
+
+## Required deployment order
 
 1. Apply `supabase/migrations/20261207_partial_order_refunds.sql` in Supabase before deploying the matching StarGrow website changes. This migration adds unique receipt IDs and makes approval retries idempotent.
 2. Merge and deploy the StarGrow website backend change.
