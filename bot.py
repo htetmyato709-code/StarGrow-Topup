@@ -206,7 +206,7 @@ def begin_amount_step(call, payment_method):
         bot.send_message(
             chat_id,
             "💛 KPay ငွေလွှဲပြီးပါက ပြေစာပေါ်က Sender Name ကို အင်္ဂလိပ်လို ရိုက်ထည့်ပေးပါ။\n"
-            "💵 ပမာဏကို ကိုယ်တိုင်မထည့်ရပါ — ပြေစာထဲမှ AI ဖတ်စစ်ပါမည်။",
+            "💵 ပမာဏကို မရိုက်ထည့်ရပါ။ ပြေစာထဲကပမာဏအတိုင်း ထည့်ပေးပါမည်။",
         )
         return
 
@@ -259,9 +259,7 @@ def send_slip_instructions(chat_id, amount, payment_method, sender_name=None):
             "💛 KPay နံပါတ်: 09894828386\n"
             "👤 အမည်: Thar Htoo Aung\n"
             f"👤 သင့် KPay Sender Name: {sender_name}\n\n"
-            "ပြေစာပုံကို AI က QR၊ လွှဲငွေပမာဏ၊ လက်ခံသူ၊ အမည်၊ အချိန်နှင့် Receipt ID စစ်ဆေးပါမည်။ "
-            "သတ်မှတ်ချက်များပြည့်မီပါက ပြေစာထဲက ပမာဏအတိုင်း အလိုအလျောက်ငွေထည့်ပါမည်။ "
-            "AI စစ်ဆေးရန် ပြေစာပုံကို Gemini သို့ ပေးပို့မည်ဖြစ်သည်။"
+            "ပြေစာပုံကို ပို့ပေးပါခင်ဗျာ။ စစ်ဆေးပြီး အောင်မြင်ပါက ပြေစာထဲက ပမာဏအတိုင်း Balance ထည့်ပေးပါမည်။"
         )
     else:
         payment_details = (
@@ -273,7 +271,7 @@ def send_slip_instructions(chat_id, amount, payment_method, sender_name=None):
         chat_id,
         f"✅ ငွေလွှဲရန် အချက်အလက်များ\n\n"
         + (f"💵 လွှဲရမည့် ပမာဏ: {formatted_amount} MMK\n\n" if formatted_amount is not None else
-           "💵 ပမာဏ: ပြေစာထဲမှ AI ဖတ်စစ်ပါမည်\n\n")
+           "💵 ပမာဏ: ပြေစာထဲကပမာဏအတိုင်း ထည့်ပေးပါမည်\n\n")
         + payment_details,
     )
 
@@ -409,7 +407,9 @@ def screen_kpay_receipt(photo_id, expected_amount, expected_sender_name):
         "recipient_name (string), recipient_phone_last4 (string), sender_name (string), amount_mmk (number or null), "
         "transferred_at (local receipt time as YYYY-MM-DDTHH:MM:SS or empty string), transaction_id (string), "
         "confidence (number from 0 to 1). The amount must be the absolute MMK transfer amount, not a balance. "
-        "The recipient name and sender name must be read from their respective receipt fields. "
+        "Read the recipient and sender only from their respective visible receipt fields. "
+        "Some receipts omit the sender/payer field; if it is not visible, return an empty sender_name. "
+        "Never infer the sender from the recipient or other fields. "
         "Set transfer_status to SUCCESS only if the receipt visibly says the transfer completed successfully. "
         "A visible QR alone is not proof of payment. This is an AI-only temporary screening and can make mistakes."
     )
@@ -451,7 +451,10 @@ def screen_kpay_receipt(photo_id, expected_amount, expected_sender_name):
         reasons.append("wrong_recipient")
     if re.sub(r"\D", "", str(receipt.get("recipient_phone_last4", "")))[-4:] != "8386":
         reasons.append("wrong_recipient")
-    if normalize_receipt_name(receipt.get("sender_name")) != normalize_receipt_name(expected_sender_name):
+    receipt_sender_name = normalize_receipt_name(receipt.get("sender_name"))
+    expected_sender = normalize_receipt_name(expected_sender_name)
+    # Some KBZPay receipts omit the payer name; compare it only when visibly present.
+    if receipt_sender_name and receipt_sender_name != expected_sender:
         reasons.append("sender_mismatch")
     try:
         receipt_amount = abs(float(receipt.get("amount_mmk")))
@@ -489,6 +492,7 @@ def screen_kpay_receipt(photo_id, expected_amount, expected_sender_name):
             "receipt_id": receipt_id,
             "amount": receipt.get("amount_mmk"),
             "sender_name": receipt.get("sender_name"),
+            "declared_sender_name": expected_sender_name,
             "transferred_at": raw_time,
         })
     return {
@@ -525,7 +529,8 @@ def handle_slip_upload(message):
                 f"👤 Website User: @{username}\n"
                 f"🆔 Telegram ID: {chat_id}\n"
                 f"💵 ပြေစာပမာဏ: {details.get('amount') if details.get('amount') is not None else 'မဖတ်နိုင်'} Ks\n"
-                f"👤 ပြေစာ Sender: {details.get('sender_name') or 'မဖတ်နိုင်'}\n"
+                f"👤 ပြေစာ Sender: {details.get('sender_name') or 'ပြေစာတွင်မပါ'}\n"
+                f"👤 User ပေးထားသော Sender Name: {details.get('declared_sender_name') or 'မရှိ'}\n"
                 f"🧾 Receipt ID: {details.get('receipt_id') or 'မဖတ်နိုင်'}\n"
                 f"🕒 လွှဲချိန်: {details.get('transferred_at') or 'မဖတ်နိုင်'}\n"
                 f"⚠️ AI စစ်ချက်: {', '.join(details.get('reasons', [])) or error.reason}"
@@ -541,8 +546,8 @@ def handle_slip_upload(message):
             user_states.pop(chat_id, None)
             bot.send_message(
                 chat_id,
-                "❌ ပြေစာစစ်ဆေးမှု မအောင်မြင်ပါ။ ဒီတစ်ကြိမ် ငွေမထည့်ထားပါ။\n"
-                "မှန်ကန်တဲ့ KPay ပြေစာကို ပြန်ပို့ပါ၊ သို့မဟုတ် Support ကို ဆက်သွယ်ပါ။",
+                "❌ ဒီပြေစာကို အတည်မပြုနိုင်သေးပါ။ Balance မတိုးသေးပါ။\n"
+                "ငွေကို ထပ်မလွှဲပါနှင့်။ ပြေစာနဲ့အတူ Support ကို ဆက်သွယ်ပါ။",
                 reply_markup=get_support_markup(),
             )
             return
@@ -560,7 +565,7 @@ def handle_slip_upload(message):
                 print(f"Could not notify admin about KPay AI error: {admin_error}")
             bot.send_message(
                 chat_id,
-                "⚠️ AI စစ်ဆေးမှု ယာယီမအောင်မြင်ပါ။ ဒီတစ်ကြိမ် ငွေမထည့်ထားပါ။ "
+                "⚠️ ငွေဖြည့်မှုကို ယာယီအတည်မပြုနိုင်သေးပါ။ Balance မတိုးသေးပါ။ "
                 "ထပ်မံငွေမလွှဲဘဲ Support ကို ဆက်သွယ်ပါ။",
                 reply_markup=get_support_markup(),
             )
